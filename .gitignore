@@ -2,6 +2,8 @@
 
 # dependencies
 node_modules/
+.venv/
+venv/
 
 # Expo
 .expo/
@@ -31,7 +33,11 @@ yarn-error.*
 *.pem
 
 # local env files
-.env*.local
+.env*
+!.env.example
+
+# local assistant/tooling state
+.claude/
 
 # typescript
 *.tsbuildinfo
