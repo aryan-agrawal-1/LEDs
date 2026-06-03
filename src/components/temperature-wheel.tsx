@@ -6,8 +6,18 @@ import { formatWarmth, warmthToPreviewHex } from "@/lib/color";
 import { colors, shadow } from "@/ui/theme";
 
 const TEMPERATURE_STOPS = Array.from({ length: 48 }, (_, index) => index / 47);
+const THUMB_SIZE = 52;
+const THUMB_EDGE_INSET = 4;
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+
+const topForWarmth = (warmth: number, size: number) => {
+  return THUMB_EDGE_INSET + clamp01(warmth) * (size - THUMB_SIZE - THUMB_EDGE_INSET * 2);
+};
+
+const warmthForTop = (top: number, size: number) => {
+  return clamp01((top - THUMB_EDGE_INSET) / Math.max(1, size - THUMB_SIZE - THUMB_EDGE_INSET * 2));
+};
 
 function TemperatureBands({ size }: { size: number }) {
   return (
@@ -47,9 +57,17 @@ export function TemperatureWheel({
   onInteractionEnd?: () => void;
 }) {
   const normalized = clamp01(value);
-  const markerX = useSharedValue(size / 2 - 26);
-  const markerY = useSharedValue(size / 2 - 26);
-  const centerPageRef = React.useRef({ x: 0, y: 0 });
+  const initialMarkerPoint = React.useMemo(
+    () => ({
+      x: size / 2 - THUMB_SIZE / 2,
+      y: topForWarmth(normalized, size),
+    }),
+    [normalized, size],
+  );
+  const markerX = useSharedValue(initialMarkerPoint.x);
+  const markerY = useSharedValue(initialMarkerPoint.y);
+  const markerPointRef = React.useRef(initialMarkerPoint);
+  const gestureStartMarkerPointRef = React.useRef(initialMarkerPoint);
   const draftValueRef = React.useRef(normalized);
   const pendingDisplayValueRef = React.useRef(normalized);
   const skipNextMarkerSyncRef = React.useRef(false);
@@ -58,12 +76,14 @@ export function TemperatureWheel({
 
   const setMarkerForValue = React.useCallback(
     (nextValue: number) => {
-      const thumbSize = 52;
-      const center = size / 2;
-      const y = thumbSize / 2 + nextValue * (size - thumbSize);
+      const nextPoint = {
+        x: size / 2 - THUMB_SIZE / 2,
+        y: topForWarmth(nextValue, size),
+      };
 
-      markerX.value = center - thumbSize / 2;
-      markerY.value = Math.min(size - thumbSize - 4, Math.max(4, y - thumbSize / 2));
+      markerPointRef.current = nextPoint;
+      markerX.value = nextPoint.x;
+      markerY.value = nextPoint.y;
     },
     [markerX, markerY, size],
   );
@@ -97,27 +117,28 @@ export function TemperatureWheel({
     });
   }, []);
 
-  const updateFromPagePoint = React.useCallback(
-    (pageX: number, pageY: number) => {
+  const updateFromGestureDelta = React.useCallback(
+    (dx: number, dy: number) => {
       const center = size / 2;
-      const thumbSize = 52;
-      const left = centerPageRef.current.x - center;
-      const top = centerPageRef.current.y - center;
-      const localX = pageX - left;
-      const localY = pageY - top;
-      const dx = localX - center;
-      const dy = localY - center;
-      const maxDistance = center - thumbSize / 2 - 4;
-      const distance = Math.hypot(dx, dy);
+      const maxDistance = center - THUMB_SIZE / 2 - THUMB_EDGE_INSET;
+      const startPoint = gestureStartMarkerPointRef.current;
+      const desiredCenterX = startPoint.x + THUMB_SIZE / 2 + dx;
+      const desiredCenterY = startPoint.y + THUMB_SIZE / 2 + dy;
+      const offsetX = desiredCenterX - center;
+      const offsetY = desiredCenterY - center;
+      const distance = Math.hypot(offsetX, offsetY);
       const scale = distance > maxDistance && distance > 0 ? maxDistance / distance : 1;
-      const markerCenterX = center + dx * scale;
-      const markerCenterY = center + dy * scale;
-      const next = clamp01(localY / size);
+      const nextPoint = {
+        x: center + offsetX * scale - THUMB_SIZE / 2,
+        y: center + offsetY * scale - THUMB_SIZE / 2,
+      };
+      const next = warmthForTop(nextPoint.y, size);
 
+      markerPointRef.current = nextPoint;
       draftValueRef.current = next;
       scheduleDisplayValue(next);
-      markerX.value = Math.min(size - thumbSize - 4, Math.max(4, markerCenterX - thumbSize / 2));
-      markerY.value = Math.min(size - thumbSize - 4, Math.max(4, markerCenterY - thumbSize / 2));
+      markerX.value = nextPoint.x;
+      markerY.value = nextPoint.y;
     },
     [markerX, markerY, scheduleDisplayValue, size],
   );
@@ -127,16 +148,12 @@ export function TemperatureWheel({
       PanResponder.create({
         onStartShouldSetPanResponder: () => !disabled,
         onMoveShouldSetPanResponder: () => !disabled,
-        onPanResponderGrant: (event, gestureState) => {
-          centerPageRef.current = {
-            x: gestureState.x0 - event.nativeEvent.locationX + size / 2,
-            y: gestureState.y0 - event.nativeEvent.locationY + size / 2,
-          };
+        onPanResponderGrant: () => {
+          gestureStartMarkerPointRef.current = markerPointRef.current;
           onInteractionStart?.();
-          updateFromPagePoint(gestureState.x0, gestureState.y0);
         },
         onPanResponderMove: (_event, gestureState) => {
-          updateFromPagePoint(gestureState.moveX, gestureState.moveY);
+          updateFromGestureDelta(gestureState.dx, gestureState.dy);
         },
         onPanResponderRelease: () => {
           skipNextMarkerSyncRef.current = true;
@@ -159,7 +176,7 @@ export function TemperatureWheel({
           onInteractionEnd?.();
         },
       }),
-    [disabled, onInteractionEnd, onInteractionStart, onValueChange, size, updateFromPagePoint],
+    [disabled, onInteractionEnd, onInteractionStart, onValueChange, updateFromGestureDelta],
   );
 
   const markerStyle = useAnimatedStyle(() => ({

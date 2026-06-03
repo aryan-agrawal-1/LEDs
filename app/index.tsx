@@ -19,6 +19,7 @@ import { ControlMode, LightId, RecentItem, TargetId } from "@/types/lights";
 const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 const TARGET_ORDER: TargetId[] = ["both", "wall", "bed"];
+const CONTROL_AUTO_APPLY_DELAY_MS = 350;
 
 export default function ControlScreen() {
   const {
@@ -41,9 +42,10 @@ export default function ControlScreen() {
   const [pickerHex, setPickerHex] = React.useState("#FF7A2F");
   const [warmthDraft, setWarmthDraft] = React.useState(0.35);
   const [brightnessDraft, setBrightnessDraft] = React.useState(70);
-  const [busy, setBusy] = React.useState(false);
   const [scrollEnabled, setScrollEnabled] = React.useState(true);
   const [editorOpen, setEditorOpen] = React.useState(false);
+  const colorDirtyRef = React.useRef(false);
+  const warmthDirtyRef = React.useRef(false);
   const brightnessDirtyRef = React.useRef(false);
   const didInitialRefreshRef = React.useRef(false);
   const colorInteractionTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -73,6 +75,8 @@ export default function ControlScreen() {
   const targetConfigured = getTargetConfigured(target);
 
   const loadTargetState = React.useCallback(() => {
+    colorDirtyRef.current = false;
+    warmthDirtyRef.current = false;
     brightnessDirtyRef.current = false;
     const targetIntent = intents[target];
 
@@ -130,6 +134,40 @@ export default function ControlScreen() {
       }
     };
   }, []);
+
+  React.useEffect(() => {
+    if (!colorDirtyRef.current || !targetConfigured || mode !== "color") return;
+
+    const normalized = normalizeHex(hexDraft);
+    if (!normalized) return;
+
+    const timeout = setTimeout(() => {
+      colorDirtyRef.current = false;
+      void executeCommand(target, { kind: "color", hex: normalized }).then((results) => {
+        if (results.some((result) => result.ok)) {
+          addRecent({ type: "color", hex: normalized });
+        }
+      });
+    }, CONTROL_AUTO_APPLY_DELAY_MS);
+
+    return () => clearTimeout(timeout);
+  }, [addRecent, executeCommand, hexDraft, mode, target, targetConfigured]);
+
+  React.useEffect(() => {
+    if (!warmthDirtyRef.current || !targetConfigured || mode !== "white") return;
+
+    const nextWarmth = warmthDraft;
+    const timeout = setTimeout(() => {
+      warmthDirtyRef.current = false;
+      void executeCommand(target, { kind: "white", warmth: nextWarmth }).then((results) => {
+        if (results.some((result) => result.ok)) {
+          addRecent({ type: "white", warmth: nextWarmth });
+        }
+      });
+    }, CONTROL_AUTO_APPLY_DELAY_MS);
+
+    return () => clearTimeout(timeout);
+  }, [addRecent, executeCommand, mode, target, targetConfigured, warmthDraft]);
 
   const targetOptions = React.useMemo(
     () =>
@@ -221,6 +259,7 @@ export default function ControlScreen() {
   const handleColorPickerChange = React.useCallback((value: string) => {
     const normalized = normalizeHex(value);
     if (!normalized) return;
+    colorDirtyRef.current = true;
     setHexDraft(normalized);
     setPickerHex(normalized);
   }, []);
@@ -231,8 +270,14 @@ export default function ControlScreen() {
 
     const normalized = normalizeHex(next);
     if (normalized) {
+      colorDirtyRef.current = true;
       setPickerHex(normalized);
     }
+  }, []);
+
+  const handleWarmthChange = React.useCallback((value: number) => {
+    warmthDirtyRef.current = true;
+    setWarmthDraft(value);
   }, []);
 
   const handleColorInteractionStart = React.useCallback(() => {
@@ -281,29 +326,6 @@ export default function ControlScreen() {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
     const nextPower = getTargetPower(targetId) !== "on";
     await executeCommand(targetId, { kind: "power", power: nextPower });
-  };
-
-  const handleApply = async () => {
-    setBusy(true);
-    try {
-      if (mode === "color") {
-        const normalized = normalizeHex(hexDraft);
-        if (!normalized) return;
-        const results = await executeCommand(target, { kind: "color", hex: normalized });
-        if (results.some((result) => result.ok)) {
-          addRecent({ type: "color", hex: normalized });
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-        }
-        return;
-      }
-      const results = await executeCommand(target, { kind: "white", warmth: warmthDraft });
-      if (results.some((result) => result.ok)) {
-        addRecent({ type: "white", warmth: warmthDraft });
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
-      }
-    } finally {
-      setBusy(false);
-    }
   };
 
   const handleRecentPress = async (item: RecentItem) => {
@@ -452,7 +474,7 @@ export default function ControlScreen() {
                     value={warmthDraft}
                     size={wheelSize}
                     disabled={!targetConfigured}
-                    onValueChange={setWarmthDraft}
+                    onValueChange={handleWarmthChange}
                     onInteractionStart={handleColorInteractionStart}
                     onInteractionEnd={handleColorInteractionEnd}
                   />
@@ -596,13 +618,6 @@ export default function ControlScreen() {
               {target === "both" && !hexDraft && mode === "color" ? (
                 <MutedText selectable>Wall and Bed differ. Pick a new color for both.</MutedText>
               ) : null}
-
-              <AppButton
-                label="Apply"
-                onPress={handleApply}
-                disabled={!targetConfigured || (mode === "color" && !normalizeHex(hexDraft))}
-                loading={busy}
-              />
 
               <RecentColors recents={recents} onPress={handleRecentPress} />
 

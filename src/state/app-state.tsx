@@ -94,6 +94,19 @@ const mergeCommandIntoState = (state: LightState, command: LightCommand): LightS
   return { ...state, mode: "white", warmth: command.warmth };
 };
 
+const mergeOptimisticCommandIntoState = (
+  state: LightState,
+  command: LightCommand,
+  updatedAt: string,
+): LightState => {
+  return {
+    ...mergeCommandIntoState(state, command),
+    source: "intended",
+    error: null,
+    updatedAt,
+  };
+};
+
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = React.useState(false);
   const [settings, setSettings] = React.useState<AppSettings>(DEFAULT_SETTINGS);
@@ -222,6 +235,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const lightIds = getTargetLightIds(target, retryLightIds);
       const intendedTargets: Array<LightId | "both"> =
         target === "both" && !retryLightIds?.length ? ["both", ...lightIds] : lightIds;
+      const optimisticUpdatedAt = now();
+
+      setStates((current) => {
+        const next = { ...current };
+        for (const lightId of lightIds) {
+          if (isConfigured(lightId)) {
+            next[lightId] = mergeOptimisticCommandIntoState(next[lightId], command, optimisticUpdatedAt);
+          }
+        }
+        return next;
+      });
 
       setIntents((current) => {
         const next = { ...current };

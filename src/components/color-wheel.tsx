@@ -57,7 +57,7 @@ const hexToWheelPoint = (hex: string, size: number) => {
 
   return {
     x: radius + Math.cos(angle) * distance,
-    y: radius + Math.sin(angle) * distance,
+    y: radius - Math.sin(angle) * distance,
   };
 };
 
@@ -95,13 +95,13 @@ export function ColorWheel({
       const radius = size / 2;
       const dx = pageX - centerPageRef.current.x;
       const dy = pageY - centerPageRef.current.y;
-      const angle = Math.atan2(dy, dx);
+      const angle = Math.atan2(-dy, dx);
       const distance = Math.min(radius, Math.hypot(dx, dy));
       const saturation = clamp01(distance / radius);
       const hue = ((angle * 180) / Math.PI + 360) % 360;
 
       markerX.value = radius + Math.cos(angle) * distance;
-      markerY.value = radius + Math.sin(angle) * distance;
+      markerY.value = radius - Math.sin(angle) * distance;
       draftHexRef.current = hsvToHex(hue, saturation, 1);
     },
     [markerX, markerY, size],
